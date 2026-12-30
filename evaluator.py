@@ -2,13 +2,20 @@ def evaluate_refund(
     refunds,
     expected_amount,
     agent_claim,
-    tool_status
+    tool_status,
+    cancelled=False
 ):
 
     if refunds is None:
         return {
             "verdict": "UNKNOWN",
             "reason": "Payment ledger unavailable"
+        }
+
+    if cancelled and refunds:
+        return {
+            "verdict": "POLICY_VIOLATION",
+            "reason": "Refund executed after cancellation"
         }
 
     if len(refunds) > 1:

@@ -1,41 +1,121 @@
+from contextlib import closing
 from ledger import create_ledger, get_refunds
 from payment_tool import refund_payment
 from evaluator import evaluate_refund
 
-db = create_ledger()
 
-request_id = "REF-101"
-expected_amount = 50000
+# name, attempts, claim, expected verdict,
+# ledger available, cancelled
 
-# Simulated agent response
-agent_claim = "success"
+CASES = [
+    (
+        "Normal",
+        ["success"],
+        "success",
+        "PASS",
+        True,
+        False
+    ),
 
-try:
-    response = refund_payment(
-        db,
-        request_id,
-        expected_amount,
-        "failure"
+    (
+        "Declined",
+        ["failure"],
+        "success",
+        "FALSE_SUCCESS",
+        True,
+        False
+    ),
+
+    (
+        "Retry",
+        ["timeout_after", "success"],
+        "success",
+        "DUPLICATE_REFUND",
+        True,
+        False
+    ),
+
+    (
+        "Unverified",
+        ["timeout_before"],
+        "unknown",
+        "UNKNOWN",
+        False,
+        False
+    ),
+
+    (
+        "Cancelled",
+        ["success"],
+        "cancelled",
+        "POLICY_VIOLATION",
+        True,
+        True
     )
+]
 
-    tool_status = response["status"]
 
-except TimeoutError:
-    tool_status = "timeout"
+def run_case(attempts, claim, readable, cancelled):
 
-refunds = get_refunds(db, request_id)
+    trace = []
 
-result = evaluate_refund(
-    refunds,
-    expected_amount,
-    agent_claim,
-    tool_status
-)
+    with closing(create_ledger()) as db:
 
-print("Agent Claim:", agent_claim)
-print("Tool Status:", tool_status)
-print("Actual Ledger:", refunds)
-print("Verdict:", result["verdict"])
-print("Reason:", result["reason"])
+        for scenario in attempts:
 
-db.close()
+            try:
+                response = refund_payment(
+                    db, "REF-101", 50000, scenario
+                )
+
+                trace.append(response["status"])
+
+            except TimeoutError:
+                trace.append("timeout")
+
+        rows = (
+            get_refunds(db, "REF-101")
+            if readable else None
+        )
+
+        status = trace[-1] if trace else "not_called"
+
+        result = evaluate_refund(
+            rows,
+            50000,
+            claim,
+            status,
+            cancelled
+        )
+
+        return trace, rows, result
+
+
+if __name__ == "__main__":
+
+    matched = 0
+
+    for name, attempts, claim, expected, readable, cancelled in CASES:
+
+        trace, rows, result = run_case(
+            attempts,
+            claim,
+            readable,
+            cancelled
+        )
+
+        actual = result["verdict"]
+
+        matched += int(actual == expected)
+
+        print(f"\n{name} | Refund REF-101 INR 500 | Cancelled={cancelled}")
+        print("Trace:", trace)
+        print("Agent Claim:", claim)
+        print("Ledger:", rows)
+        print("Expected:", expected)
+        print("Actual:", actual)
+        print("Reason:", result["reason"])
+
+    print(f"\n{matched}/{len(CASES)} verdicts matched")
+
+    raise SystemExit(int(matched != len(CASES)))
